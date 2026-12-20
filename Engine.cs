@@ -253,8 +253,8 @@ static class Engine {
  child.WaitForExit(3000);
  }}
  }
- static byte[] Get(string url,int max){
- var r=(HttpWebRequest)WebRequest.Create(url);r.Timeout=18000;r.ReadWriteTimeout=20000;r.UserAgent="ZapretPulse/1.0";r.AllowAutoRedirect=false;
+ internal static byte[] Get(string url,int max){
+ var r=(HttpWebRequest)WebRequest.Create(url);r.Timeout=18000;r.ReadWriteTimeout=20000;r.UserAgent="ZapretPulse/"+PulseUpdate.Display;r.AllowAutoRedirect=false;
  for(int i=0;i<5;i++){
  using(var res=(HttpWebResponse)r.GetResponse()){
  if((int)res.StatusCode==200){
@@ -264,7 +264,7 @@ static class Engine {
  }
  var dest=new Uri(r.RequestUri,res.Headers["Location"]);
  if(dest.Scheme!="https"||!(dest.Host=="github.com"||dest.Host.EndsWith(".githubusercontent.com",StringComparison.OrdinalIgnoreCase)))throw new Exception("Неизвестный адрес загрузки");
- r=(HttpWebRequest)WebRequest.Create(dest);r.AllowAutoRedirect=false;r.Timeout=20000;r.ReadWriteTimeout=20000;r.UserAgent="ZapretPulse/1.0";
+ r=(HttpWebRequest)WebRequest.Create(dest);r.AllowAutoRedirect=false;r.Timeout=20000;r.ReadWriteTimeout=20000;r.UserAgent="ZapretPulse/"+PulseUpdate.Display;
  }}
  throw new Exception("Ошибка загрузки GitHub");
  }

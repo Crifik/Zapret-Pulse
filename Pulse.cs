@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
@@ -17,6 +17,10 @@ class Pulse:Form{
  string version=Engine.VersionOf(Engine.Root),message="Готов к запуску",update="Проверять при открытии и каждые 8 часов",baseline="";
  int selected,hover=-1,testing=-1,offset;
  public int page;
+ bool pulseAuto,pulseChecking;
+ PulseUpdate pending;
+ string pulseStatus="При запуске и каждые 8 часов";
+ int pulseGeneration;
  bool auto,updates,fx,loading,busy,online,scan,stopping,quit;
  string[] results;
  EventWaitHandle cancel;
@@ -37,20 +41,26 @@ class Pulse:Form{
  selected=Math.Max(0,Array.IndexOf(names,(string)Read(key,"Preset","general")));
  results=new string[names.Length];
  auto=Read(@"HKEY_CURRENT_USER\"+run,"ZapretPulse",null)!=null;
+ pulseAuto=(int)Read(key,"PulseUpdate",1)==1;
  updates=(int)Read(key,"Update",1)==1;fx=(int)Read(key,"Motion",1)==1;
  animation.Tick+=delegate{progress=Math.Min(1,watch.ElapsedMilliseconds/740f);if(progress>=1||!Visible)animation.Stop();Invalidate();};
- period.Tick+=delegate{if(updates&&!loading&&(!busy||online))Check(false);};
+ period.Tick+=delegate{if(pulseAuto)CheckPulse();if(updates&&!loading&&(!busy||online))Check(false);};
  Shown+=delegate{
  var menu=new ContextMenuStrip();
  menu.Items.Add("Открыть",null,delegate{Restore();});
  menu.Items.Add("Остановить Zapret",null,delegate{if(busy)Stop();});
  menu.Items.Add("Выйти",null,delegate{Close();});
  tray=new NotifyIcon{Icon=Icon,Text=Text,Visible=true,ContextMenuStrip=menu};tray.DoubleClick+=delegate{Restore();};
- period.Start();Animate();
+ period.Start();Animate();if(pulseAuto)CheckPulse();
  if(startup){Hide();if(updates)Check(false,true);else Start(false);}else if(updates)Check(false);
  };
  FormClosing+=(s,e)=>{if(busy&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;quit=true;Stop();}};
- FormClosed+=delegate{if(tray!=null)tray.Dispose();period.Dispose();animation.Dispose();};
+ FormClosed+=(s,e)=>{
+ if(pending!=null){
+ try{pending.Install(Application.ExecutablePath);}
+ catch(Exception err){if(e.CloseReason==CloseReason.UserClosing)MessageBox.Show("Не удалось обновить Pulse. Скачайте EXE из релиза вручную.\n"+err.Message,Text);}
+ }
+ if(tray!=null)tray.Dispose();period.Dispose();animation.Dispose();};
  MouseMove+=(s,e)=>{int h=hits.FindLastIndex(a=>a.Item1.Contains(e.Location));if(h!=hover){hover=h;Cursor=h<0?Cursors.Default:Cursors.Hand;Invalidate();}};
  MouseLeave+=delegate{hover=-1;Invalidate();};
  MouseDown+=(s,e)=>{if(e.Button!=MouseButtons.Left)return;
@@ -68,6 +78,24 @@ class Pulse:Form{
  void Restore(){Show();WindowState=FormWindowState.Normal;Activate();Animate();}
  void Animate(){progress=1;if(Visible&&fx){watch.Restart();progress=0;animation.Start();}Invalidate();}
  void SelectPreset(int i){selected=i;Registry.SetValue(key,"Preset",names[i]);page=0;message="Выбран пресет  •  "+Short(i);Animate();}
+ void CheckPulse(){
+ if(pulseChecking||pending!=null)return;
+ int seq=++pulseGeneration;
+ pulseChecking=true;pulseStatus="Проверяем Crifik/Zapret-Pulse…";Invalidate();
+ Task.Run(()=>{
+ PulseUpdate found=null;string status;
+ try{
+ found=PulseUpdate.Fetch(Engine.Get);
+ status=found==null?"Установлена последняя стабильная версия":"Версия "+found.Target.ToString(3)+" установится при выходе";
+ }catch(Exception e){status="Ошибка проверки Pulse • "+e.Message;}
+ Post(()=>{
+ if(seq!=pulseGeneration)return;
+ pulseChecking=false;pending=found;pulseStatus=status;
+ if(found!=null&&tray!=null)tray.ShowBalloonTip(4500,"Zapret Pulse",status,ToolTipIcon.Info);
+ Invalidate();
+ });
+ });
+ }
  void Check(bool manual,bool launch=false){
  if(loading||(busy&&!online))return;loading=true;update="Проверяем GitHub…";Invalidate();
  Task.Run(()=>{string info;
@@ -127,7 +155,7 @@ class Pulse:Form{
  string[] tabs={"Главная","Пресеты","Настройки"};
  for(int j=0;j<3;j++){int i=j,x=282+i*114;bool hi=Hit(x,14,112,52,()=>Go(i));
  T(tabs[i],x,39,112,15,page==i?mint:hi?white:muted,true,true);if(page==i)Line(x+30,66,x+82,66,mint,2);}
- T("v"+version,651,39,95,14,muted,false,true);
+ T("Pulse "+PulseUpdate.Display,642,39,113,14,muted,false,true);
  bool h=Hit(763,14,44,48,Hide);Line(778,40,792,40,h?mint:muted,2);
  h=Hit(813,14,44,48,Close);Line(829,33,841,45,h?pink:muted,2);Line(841,33,829,45,h?pink:muted,2);
  Line(28,78,852,78,edge);
@@ -180,28 +208,33 @@ class Pulse:Form{
  }}
  void Settings(){
  T("Настройки",28,116,350,24,white,true);
- string[] titles={"Автозапуск с Windows","Автообновление Zapret","Анимации"};
- string[] notes={"Запускать выбранный пресет при входе. Windows запросит разрешение.",update,"Плавное включение и выключение. В трее анимации приостановлены."};
- for(int j=0;j<3;j++){
- int i=j,y=152+91*i;bool on=i==0?auto:i==1?updates:fx;
- bool hi=Hit(28,y,824,79,()=>{
+ string[] titles={"Автозапуск с Windows","Автообновление Pulse  •  "+PulseUpdate.Display,"Автообновление Zapret  •  "+version,"Анимации"};
+ string[] notes={"Запускать выбранный пресет при входе с запросом прав Windows.",pulseStatus,update,"Плавное включение и выключение. В трее анимации приостановлены."};
+ for(int j=0;j<4;j++){
+ int i=j,y=142+74*i;bool on=i==0?auto:i==1?pulseAuto:i==2?updates:fx;
+ bool hi=Hit(28,y,824,66,()=>{
  if(i==0){using(var rk=Registry.CurrentUser.CreateSubKey(run)){if(auto)rk.DeleteValue("ZapretPulse",false);else rk.SetValue("ZapretPulse","\""+Application.ExecutablePath+"\" --auto");auto=!auto;}}
- if(i==1){updates=!updates;Registry.SetValue(key,"Update",updates?1:0);}
- if(i==2){fx=!fx;Registry.SetValue(key,"Motion",fx?1:0);Animate();}
- });
- Box(28,y,824,79,14,panel,hi?violet:edge);
- T(titles[i],50,y+25,680,16,white,true);T(notes[i],50,y+53,680,14,muted);
- Box(773,y+26,51,27,13,on?mint:edge,edge);Dot(on?810:787,y+39,9,on?bg:white);
+ if(i==1){
+ Registry.SetValue(key,"PulseUpdate",pulseAuto?0:1);pulseAuto=!pulseAuto;
+ if(pulseAuto)CheckPulse();else{pulseGeneration++;pending=null;pulseChecking=false;pulseStatus="Автоматическая проверка выключена";}
  }
- Btn("Обновить сейчас",28,446,240,48,Locked?null:(Action)(()=>Check(true)),true);
+ if(i==2){updates=!updates;Registry.SetValue(key,"Update",updates?1:0);}
+ if(i==3){fx=!fx;Registry.SetValue(key,"Motion",fx?1:0);Animate();}
+ });
+ Box(28,y,824,66,13,panel,hi?violet:edge);
+ T(titles[i],50,y+20,680,16,white,true);T(notes[i],50,y+45,680,14,i==1&&pending!=null?mint:muted);
+ Box(773,y+19,51,27,13,on?mint:edge,edge);Dot(on?810:787,y+32,9,on?bg:white);
+ }
+ Btn("Обновить оба",28,446,240,48,Locked||pulseChecking?null:(Action)(()=>{CheckPulse();Check(true);}),true);
  Btn("Папка сборки",282,446,158,48,()=>Process.Start("explorer.exe","\""+Engine.Root+"\""));
  Btn("Поиск на ПК",454,446,170,48,Locked?null:(Action)(()=>{
  if(!Engine.Search(false))return;
  version=Engine.VersionOf(Engine.Root);names=Engine.Names;results=new string[names.Length];baseline="";offset=0;
  update="Выбрана локальная сборка";SelectPreset(0);
  }));
- Btn("Релизы на GitHub  ↗",638,446,214,48,()=>Process.Start(Engine.Repo+"/releases"));
+ Btn("Релизы на GitHub  ↗",638,446,214,48,()=>Process.Start(PulseUpdate.Repository+"/releases"));
  }
 }
+
 
 
